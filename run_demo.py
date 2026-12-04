@@ -78,7 +78,7 @@ def run(args):
                   obstacle_y=args.obstacle_y, obstacle_half_width=args.obstacle_half_width,
                   no_obstacle=args.no_obstacle, bounds=list(BOUNDS),
                   clearance=args.clearance, resolution=.08, seed=args.seed,
-                  max_seconds=args.max_seconds, goal_tolerance_m=.20, implementation_version=2)
+                  max_seconds=args.max_seconds, goal_tolerance_m=.20, implementation_version=3)
     (output/"config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     model = make_model(a1, args.obstacle_y, args.obstacle_half_width, args.no_obstacle)
     robot = A1Robot(model, policy, START)
@@ -90,6 +90,7 @@ def run(args):
     plan_failures = []
     wait_since = None
     current_plan_mode = "navigate"
+    path_index = 1
     plan_count = 0
     scan_next = plan_next = frame_next = 0.
     hold_time = 0.
@@ -147,6 +148,7 @@ def run(args):
                         else:
                             wait_since = None
                             path = plan.points
+                            path_index = 1
                             current_plan_mode = plan.mode
                             new_phase = "RECOVER_CLEARANCE" if plan.mode == "recover_clearance" else "NAVIGATE"
                             if phase != new_phase:
@@ -156,8 +158,8 @@ def run(args):
                                               length_m=plan.length_m, mode=plan.mode,
                                               unknown_fraction=plan.unknown_fraction))
                     if phase in ("NAVIGATE", "RECOVER_CLEARANCE"):
-                        speed = min(args.speed, .10) if current_plan_mode == "recover_clearance" else args.speed
-                        command, _ = follow_path(path, slam.pose[:2], slam.pose[2], speed)
+                        speed = min(args.speed, .22) if current_plan_mode == "recover_clearance" else args.speed
+                        command, path_index = follow_path(path, slam.pose[:2], slam.pose[2], speed, path_index)
                         # Direct range-based stop is independent of map/pose estimation.
                         if forward_obstacle_distance(bearings, distances) < .56:
                             command[0] = 0.
@@ -225,11 +227,13 @@ def run(args):
                             resolution=slam.map.resolution)
         header = "time,true_x,true_y,true_yaw,slam_x,slam_y,slam_yaw,odom_x,odom_y,odom_yaw,cmd_vx,cmd_vy,cmd_yaw"
         np.savetxt(output/"trace.csv", actual.reshape(-1, 13), delimiter=",", header=header, comments="")
-        report = dict(implementation_version=2, success=phase == "DONE" and failure is None and robot.contact_steps == 0,
+        report = dict(implementation_version=3, success=phase == "DONE" and failure is None and robot.contact_steps == 0,
                       phase=phase, failure=failure, sim_seconds=round(float(robot.data.time), 2),
                       wall_seconds=round(time.monotonic()-wall_started, 2),
                       goal_error_m=actual_goal_error, estimated_goal_error_m=float(np.linalg.norm(slam.pose[:2]-GOAL)),
                       traveled_m=traveled, robot_environment_contact_steps=robot.contact_steps,
+                      robot_environment_collision_events=robot.contact_episodes.events,
+                      clearance_recovery_events=sum(e.get("phase") == "RECOVER_CLEARANCE" for e in events),
                       contacted_geoms=sorted(robot.contact_names), scans=slam.map.scan_count,
                       map_observed_cells=int(slam.map.observed.sum()),
                       planning_attempts=plan_count, successful_plans=len(plans),

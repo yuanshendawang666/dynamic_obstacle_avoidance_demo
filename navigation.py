@@ -240,17 +240,27 @@ class OccupancyMap:
         return result
 
 
-def follow_path(path, xy, yaw, max_speed=.26):
-    """Return body-frame [forward, lateral, yaw_rate] and a waypoint index."""
+def follow_path(path, xy, yaw, max_speed=.26, waypoint_index=1):
+    """Track corners without dropping short clearance-recovery segments.
+
+    The A1 gait stalls under small forward commands in the physical benchmark.
+    Keep transit commands in its observed moving range; slow only at the final
+    goal. Retain the returned index until the next replan so that passing a
+    corner cannot switch the target back behind the robot. This is not permission to bypass the independent lidar stop.
+    """
     if len(path) < 2:
         return np.zeros(3), 0
-    index = 1
-    while index < len(path)-1 and np.linalg.norm(path[index]-xy) < .11:
+    index = min(max(1, waypoint_index), len(path)-1)
+    while index < len(path)-1 and (np.linalg.norm(path[index]-xy) < .04 or
+                                 np.dot(xy-path[index], path[index]-path[index-1]) >= 0.):
         index += 1
     delta = path[index] - xy
     distance = float(np.linalg.norm(delta))
     error = wrap_angle(math.atan2(delta[1], delta[0])-yaw)
-    forward = min(max_speed, .85*distance) * max(0., math.cos(error))
+    desired_speed = min(max_speed, .85*distance)
+    if index < len(path)-1 or distance > .20:
+        desired_speed = max(desired_speed, min(max_speed, .22))
+    forward = desired_speed * max(0., math.cos(error))
     if abs(error) > .55:
         forward = 0.
     return np.array([forward, 0., np.clip(1.5*error, -.60, .60)]), index

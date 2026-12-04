@@ -35,6 +35,19 @@ def planar_increment(world_delta, yaw_start, yaw_end):
     return local, turn
 
 
+class ContactEpisodes:
+    """Count continuous environment-contact intervals, rather than solver contacts."""
+    def __init__(self):
+        self.active = False
+        self.events = 0
+
+    def update(self, touching):
+        touching = bool(touching)
+        if touching and not self.active:
+            self.events += 1
+        self.active = touching
+
+
 class A1Robot:
     def __init__(self, model, policy_path: Path, start):
         import mujoco
@@ -60,6 +73,7 @@ class A1Robot:
         self.last_local_delta = np.zeros(2)
         self.last_yaw_delta = 0.
         self.contact_steps = 0
+        self.contact_episodes = ContactEpisodes()
         self.contact_names = set()
         mujoco.mj_forward(model, self.data)
 
@@ -112,6 +126,7 @@ class A1Robot:
                     touched.add(a)
                 if b in self.environment and a in self.robot_geoms:
                     touched.add(b)
+            self.contact_episodes.update(touched)
             if touched:
                 self.contact_steps += 1
                 self.contact_names.update(self.model.geom(i).name for i in touched)
