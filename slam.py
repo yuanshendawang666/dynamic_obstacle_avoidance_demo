@@ -31,8 +31,10 @@ class LidarSLAM:
             pose[:2] += rotation(pose[2]+.5*yaw_delta) @ np.asarray(local_delta)
             pose[2] = wrap_angle(pose[2]+yaw_delta)
 
-    def update(self, bearings, distances, max_range):
+    def update(self, bearings, distances, max_range, stable_hits=None):
         hit = (distances > .05) & (distances < max_range-.002) & np.isfinite(distances)
+        if stable_hits is not None:
+            hit &= np.asarray(stable_hits, dtype=bool)
         if self.map.scan_count >= 3 and hit.sum() >= 16 and np.count_nonzero(self.map.evidence >= 3) >= 10:
             vectors = np.c_[np.cos(bearings[hit]), np.sin(bearings[hit])]
             endpoints = (vectors*distances[hit, None])[::2]
@@ -61,4 +63,4 @@ class LidarSLAM:
             self.match_count += 1
             self.corrected_scans += int(np.linalg.norm(correction) > 1e-7)
             self.last_match_residual = best_cost
-        self.map.integrate(self.pose, bearings, distances, max_range)
+        self.map.integrate(self.pose, bearings, distances, max_range, stable_hits)

@@ -90,7 +90,7 @@ class A1Robot:
         r = self.rotation
         return math.atan2(r[1, 0], r[0, 0])
 
-    def advance(self, command):
+    def advance(self, command, step_hook=None):
         mj, torch = self.mujoco, self.torch
         velocity = np.zeros(6)
         mj.mj_objectVelocity(self.model, self.data, mj.mjtObj.mjOBJ_BODY, self.trunk, velocity, 1)
@@ -115,6 +115,8 @@ class A1Robot:
         for _ in range(round(CONTROL_DT/self.model.opt.timestep)):
             self.data.ctrl[:] = np.clip(80*(target-self.data.qpos[self.positions])
                                        -self.data.qvel[self.velocities], -33.5, 33.5)
+            if step_hook is not None:
+                step_hook(self.data, float(self.data.time)+self.model.opt.timestep)
             mj.mj_step(self.model, self.data)
             current_velocity = self.data.qvel[:2].copy()
             world_delta += .5*(previous_velocity+current_velocity)*self.model.opt.timestep

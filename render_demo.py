@@ -62,7 +62,8 @@ def render(args):
     report = json.loads((run/"mission.json").read_text(encoding="utf-8"))
     replay = np.load(run/"replay.npz", allow_pickle=False)
     asset = args.a1 or Path(config["a1"])
-    model = make_model(asset, config["obstacle_y"], config["obstacle_half_width"], config["no_obstacle"])
+    model = make_model(asset, config["obstacle_y"], config["obstacle_half_width"], config["no_obstacle"],
+                       moving_obstacle=config.get("dynamic_obstacle"))
     data = mujoco.MjData(model)
     camera = mujoco.MjvCamera()
     mujoco.mjv_defaultCamera(camera)
@@ -82,6 +83,8 @@ def render(args):
         for frame_no, stamp in enumerate(stamps):
             index = min(len(replay["time"])-1, max(0, int(np.searchsorted(replay["time"], stamp, side="right"))-1))
             data.qpos[:] = replay["qpos"][index]
+            if "mocap_pos" in replay.files:
+                data.mocap_pos[:] = replay["mocap_pos"][index]
             mujoco.mj_forward(model, data)
             renderer.update_scene(data, camera=camera, scene_option=options)
             outside = cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR)
@@ -90,7 +93,13 @@ def render(args):
                               replay["pose"][:index+1, :2], config["goal"], stamp)
             frame = np.hstack((outside, panel))
             cv2.rectangle(frame, (0, 0), (800, 54), (35, 29, 23), -1)
-            text = "StrideTogether | A1 + 2D lidar SLAM + A*"
+            dynamic = config.get("demo_type") == "dynamic_crossing"
+            text = ("StrideTogether | Dynamic crossing: STOP / WAIT / RESUME" if dynamic
+                    else "StrideTogether | A1 + 2D lidar SLAM + A*")
+            if dynamic and "phase" in replay.files:
+                state = str(replay["phase"][index])
+                color = (50,180,255) if state == "WAIT_OBSTACLE" else (80,220,120)
+                cv2.putText(frame, state, (20,85), cv2.FONT_HERSHEY_SIMPLEX,.75,color,2,cv2.LINE_AA)
             cv2.putText(frame, text, (16, 24), cv2.FONT_HERSHEY_SIMPLEX, .62, (235, 238, 240), 1, cv2.LINE_AA)
             cv2.putText(frame, f"t = {stamp:.1f} s    CPU software rendering / simulated sensors",
                         (16, 45), cv2.FONT_HERSHEY_SIMPLEX, .43, (185, 200, 210), 1, cv2.LINE_AA)

@@ -49,12 +49,12 @@ class OccupancyMap:
         rc = np.asarray(rc)
         return ((rc >= 0) & (rc < np.array(self.shape))).all(axis=-1)
 
-    def integrate(self, pose, bearings, distances, max_range):
+    def integrate(self, pose, bearings, distances, max_range, hit_mask=None):
         """Ray tracing marks visible free space and occupied endpoints; no map truth."""
         pose = np.asarray(pose)
         occupied = np.zeros(self.shape, dtype=bool)
         free = np.zeros(self.shape, dtype=bool)
-        for bearing, distance in zip(bearings, distances):
+        for ray_index, (bearing, distance) in enumerate(zip(bearings, distances)):
             if not np.isfinite(distance) or distance <= 0:
                 continue
             distance = min(float(distance), max_range)
@@ -68,7 +68,7 @@ class OccupancyMap:
             cells = cells[self.inside(cells)]
             free[cells[:, 0], cells[:, 1]] = True
             endpoint = self.cell(pose[:2] + distance*direction)
-            if hit and self.inside(endpoint):
+            if hit and self.inside(endpoint) and (hit_mask is None or hit_mask[ray_index]):
                 occupied[tuple(endpoint)] = True
         self.evidence[free & ~occupied] -= 2
         self.evidence[occupied] += 6

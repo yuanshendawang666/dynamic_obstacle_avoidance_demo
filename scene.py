@@ -13,7 +13,7 @@ START = (-2.25, 0.)
 GOAL = (2.25, 0.)
 
 
-def make_model(asset: Path, obstacle_y=0., obstacle_half_width=.48, no_obstacle=False):
+def make_model(asset: Path, obstacle_y=0., obstacle_half_width=.48, no_obstacle=False, moving_obstacle=None):
     import mujoco
 
     asset = Path(asset).resolve()
@@ -58,6 +58,15 @@ def make_model(asset: Path, obstacle_y=0., obstacle_half_width=.48, no_obstacle=
         geom("obstacle_box", "box", f"0 {obstacle_y} .30",
              f".42 {obstacle_half_width} .30", ".90 .45 .16 1",
              friction="1 .01 .001")
+    if moving_obstacle is not None:
+        from dynamic_control import CrossingMotion
+        motion = CrossingMotion(**moving_obstacle)
+        body = ET.SubElement(world, "body", name="crossing_body", mocap="true",
+                             pos=" ".join(map(str,motion.position(0.))))
+        ET.SubElement(body, "geom", name="obstacle_dynamic", type="box", group="0",
+                      size=f"{motion.half_x} {motion.half_y} {motion.half_z}",
+                      rgba=".95 .28 .12 1", contype="1", conaffinity="1",
+                      friction="1 .01 .001")
     for name, xy, color in (("start_marker", START, ".19 .52 .91 .8"),
                              ("goal_marker", GOAL, ".16 .80 .45 .9")):
         marker = geom(name, "cylinder", f"{xy[0]} {xy[1]} .004",
