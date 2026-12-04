@@ -19,7 +19,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
 
 import numpy as np
 
-from dynamic_control import CrossingMotion, RangeWaitGuard, PersistentHitFilter, planar_base_clearance
+from dynamic_control import CrossingMotion, RangeWaitGuard, PersistentHitFilter, planar_base_clearance, remaining_route_distance
 
 from navigation import follow_path, forward_obstacle_distance, wrap_angle
 from robot import A1Robot, CONTROL_DT
@@ -88,11 +88,12 @@ def run(args):
     config = dict(demo_type="dynamic_crossing", dynamic_obstacle=motion_config,
                   direction=args.direction, guard=dict(stop_range_m=guard.stop_range,
                   release_range_m=guard.release_range, half_width_m=guard.half_width,
-                  clear_seconds=guard.clear_seconds),
+                  clear_seconds=guard.clear_seconds, minimum_stop_range_m=guard.minimum_stop_range,
+                  body_margin_m=guard.body_margin, remaining_route_horizon=True),
                   a1=str(a1), policy=str(policy), start=list(START), goal=list(GOAL),
                   obstacle_y=0., obstacle_half_width=.48, no_obstacle=True, bounds=list(BOUNDS),
                   clearance=args.clearance, resolution=.08, seed=args.seed,
-                  max_seconds=args.max_seconds, goal_tolerance_m=.20, implementation_version=1)
+                  max_seconds=args.max_seconds, goal_tolerance_m=.20, implementation_version=2)
     (output/"config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     model = make_model(a1, no_obstacle=True, moving_obstacle=motion_config)
     mocap_id = int(model.body_mocapid[model.body("crossing_body").id]) if not args.empty else None
@@ -132,16 +133,20 @@ def run(args):
                 bearings, distances = cast_lidar(model, robot.data, robot.yaw)
                 stable_hits = persistence.update(now, slam.pose, bearings, distances, max_range)
                 slam.update(bearings, distances, max_range, stable_hits)
-                transition, nearest = guard.update(now, bearings, distances)
+                route_remaining = remaining_route_distance(path, slam.pose[:2], path_index, GOAL)
+                transition, nearest = guard.update(now, bearings, distances, route_remaining)
+                guard_diagnostic = dict(nearest_range_m=nearest, remaining_route_m=route_remaining,
+                                        stop_range_m=guard.effective_stop_range,
+                                        release_range_m=guard.effective_release_range)
                 if transition == "WAIT_OBSTACLE":
                     phase = transition
                     wait_reference = robot.xy.copy()
-                    events.append(event(phase, robot, slam, nearest_range_m=nearest))
+                    events.append(event(phase, robot, slam, **guard_diagnostic))
                 elif transition == "RESUME":
                     phase = "NAVIGATE"
                     plan_next = now
                     wait_since = None
-                    events.append(event("RESUME", robot, slam, nearest_range_m=nearest))
+                    events.append(event("RESUME", robot, slam, **guard_diagnostic))
                 scan_next = now+.10
             if guard.waiting and wait_reference is not None:
                 maximum_wait_drift = max(maximum_wait_drift, float(np.linalg.norm(robot.xy-wait_reference)))
@@ -265,7 +270,7 @@ def run(args):
                             resolution=slam.map.resolution)
         header = "time,true_x,true_y,true_yaw,slam_x,slam_y,slam_yaw,odom_x,odom_y,odom_yaw,cmd_vx,cmd_vy,cmd_yaw"
         np.savetxt(output/"trace.csv", actual.reshape(-1, 13), delimiter=",", header=header, comments="")
-        report = dict(demo_type="dynamic_crossing", implementation_version=1,
+        report = dict(demo_type="dynamic_crossing", implementation_version=2,
                       wait_events=guard.wait_count, resume_events=guard.resume_count,
                       wait_seconds=guard.wait_seconds(float(robot.data.time)),
                       wait_intervals=guard.intervals, maximum_wait_drift_m=maximum_wait_drift,

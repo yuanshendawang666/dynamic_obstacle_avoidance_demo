@@ -137,5 +137,23 @@ class DynamicPhysicsTests(unittest.TestCase):
             self.assertGreater(np.ptp(replay["mocap_pos"][:,0,1]),2.)
             replay.close()
 
+
+    def test_real_wall_near_goal_is_outside_remaining_travel_horizon(self):
+        import mujoco
+        from dynamic_control import RangeWaitGuard, remaining_route_distance
+        with tempfile.TemporaryDirectory() as directory:
+            model=make_model(self.fixture(directory),no_obstacle=True)
+            data=mujoco.MjData(model)
+            yaw=-.15
+            data.qpos[:7]=[2.02,.05,.4,np.cos(yaw/2),0.,0.,np.sin(yaw/2)]
+            mujoco.mj_forward(model,data)
+            bearings,ranges=cast_lidar(model,data,yaw)
+            nominal=RangeWaitGuard()
+            self.assertEqual(nominal.update(0.,bearings,ranges)[0],"WAIT_OBSTACLE")
+            route=remaining_route_distance([[2.02,.05],[2.25,0.]],[2.02,.05],goal=[2.25,0.])
+            fixed=RangeWaitGuard()
+            self.assertIsNone(fixed.update(0.,bearings,ranges,route)[0])
+            self.assertFalse(fixed.waiting)
+
 if __name__=="__main__":
     unittest.main()

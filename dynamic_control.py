@@ -45,14 +45,43 @@ class CrossingMotion:
         return asdict(self)
 
 
+def remaining_route_distance(path, xy, waypoint_index=1, goal=None):
+    """Estimated remaining polyline length, or None without a valid goal route.
+
+    Includes detours, rather than only straight-line distance to the goal.
+    No map truth, obstacle labels or motion schedule is used.
+    """
+    path, xy = np.asarray(path), np.asarray(xy)
+    if (path.ndim != 2 or path.shape[1] != 2 or len(path) < 2 or
+            not np.isfinite(path).all() or not np.isfinite(xy).all()):
+        return None
+    if goal is not None and not np.allclose(path[-1], goal, atol=1e-6):
+        return None
+    index = min(max(1, waypoint_index), len(path)-1)
+    return float(np.linalg.norm(path[index]-xy)+
+                 np.linalg.norm(np.diff(path[index:],axis=0),axis=1).sum())
+
+
 class RangeWaitGuard:
-    """Only receives scan ranges/bearings and elapsed time; no world truth."""
+    """Sensor guard with a bounded remaining-route horizon; no world truth.
+
+    A wall beyond the requested stopping destination need not block arrival.
+    Always retain the hard 0.56 m stop and the robot-footprint margin.
+    """
     def __init__(self, stop_range=1.10, release_range=1.35,
-                 half_width=.65, clear_seconds=1.0):
-        if not (0 < stop_range < release_range and half_width > 0 and clear_seconds > 0):
+                 half_width=.65, clear_seconds=1.0,
+                 minimum_stop_range=.56, body_margin=.44):
+        if not (all(math.isfinite(v) for v in (stop_range, release_range, half_width,
+                                               clear_seconds, minimum_stop_range, body_margin))
+                and .56 <= minimum_stop_range <= stop_range < release_range
+                and half_width > 0 and clear_seconds > 0 and body_margin >= .44):
             raise ValueError("Invalid range guard thresholds.")
         self.stop_range, self.release_range = stop_range, release_range
         self.half_width, self.clear_seconds = half_width, clear_seconds
+        self.minimum_stop_range = minimum_stop_range
+        self.body_margin = body_margin
+        self.effective_stop_range = stop_range
+        self.effective_release_range = release_range
         self.waiting = False
         self.clear_since = None
         self.wait_since = None
@@ -61,11 +90,19 @@ class RangeWaitGuard:
         self.total_wait_seconds = 0.
         self.intervals = []
 
-    def update(self, stamp, bearings, ranges):
+    def update(self, stamp, bearings, ranges, remaining_distance=None):
+        stop, release = self.stop_range, self.release_range
+        if remaining_distance is not None:
+            if not math.isfinite(remaining_distance) or remaining_distance < 0:
+                raise ValueError("Remaining route length must be finite and nonnegative.")
+            horizon = max(self.minimum_stop_range, remaining_distance+self.body_margin)
+            stop = min(stop, horizon)
+            release = min(release, horizon+self.release_range-self.stop_range)
+        self.effective_stop_range, self.effective_release_range = stop, release
         bearings, ranges = np.asarray(bearings), np.asarray(ranges)
         if bearings.shape != ranges.shape or ranges.size == 0:
             raise ValueError("Nonempty, matching scan arrays required.")
-        valid = np.isfinite(ranges) & (ranges > 0)
+        valid = np.isfinite(ranges) & np.isfinite(bearings) & (ranges > 0)
         x, y = ranges*np.cos(bearings), ranges*np.sin(bearings)
         corridor = valid & (x > .01) & (np.abs(y) <= self.half_width)
         # Missing/invalid readings fail closed instead of releasing a stopped robot.
@@ -73,13 +110,13 @@ class RangeWaitGuard:
         if not valid.all():
             nearest = 0.
         transition = None
-        if not self.waiting and nearest < self.stop_range:
+        if not self.waiting and nearest < stop:
             self.waiting = True
             self.wait_since = stamp
             self.wait_count += 1
             transition = "WAIT_OBSTACLE"
         if self.waiting:
-            if nearest >= self.release_range:
+            if nearest >= release:
                 if self.clear_since is None:
                     self.clear_since = stamp
                 if stamp-self.clear_since >= self.clear_seconds-1e-9:

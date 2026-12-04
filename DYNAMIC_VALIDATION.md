@@ -37,3 +37,23 @@ https://github.com/google-deepmind/mujoco/blob/main/doc/programming/simulation.r
 https://github.com/google-deepmind/mujoco/blob/main/doc/modeling.rst
 
 The project remains pinned to MuJoCo 3.2.7; local interface tests check that version's actual behavior. Documentation for newer MuJoCo releases is not treated as proof that this version's interfaces behave identically.
+
+## Returned A1 run v1 and goal-horizon fix v2
+
+The user returned the full default A1 execution log. It failed, and is not counted as successful dynamic validation.
+
+- WAIT_OBSTACLE at 9.3 s; RESUME at 24.7 s (15.4 s waiting).
+- No environment contacts or collision events.
+- Maximum waiting drift: 0.0091267 m.
+- Minimum planar base-clearance proxy: 0.5393801 m (not exact mesh distance).
+- SLAM position RMSE: 0.0378774 m.
+- Second WAIT_OBSTACLE at 52.6 s: estimated position (2.0215913, 0.0481123), nearest forward-corridor range 1.0968178 m.
+- The second wait never released; task timed out at 120.02 simulation seconds, true goal error 0.2413236 m, estimated error 0.2280572 m.
+
+In this scene the moving box has already crossed and is behind the robot at the second stop. The fixed 1.10 m stop / 1.35 m release thresholds incorrectly blocked arrival near the room's end wall.
+
+v2 caps the waiting guard's detection horizon by remaining planned polyline length plus a 0.44 m body margin, with a 0.56 m hard minimum. The release threshold retains the original 0.25 m hysteresis. Without a valid goal route, it uses the original full-distance guard. Detours use polyline length rather than Euclidean goal distance. Raw invalid scans still fail closed, and the independent 0.56 m range guard remains unchanged.
+
+New tests replay the returned nearest-range value, keep crossing detection unchanged away from the goal, retain near-goal close-obstacle stops and hysteresis, exercise missing/invalid routes and detours, and check an actual MuJoCo wall scan near the goal with a small heading offset. That wall fixture's heading is synthetic; no yaw was present in the returned log.
+
+All 50 tests passed locally, including the real MuJoCo interface and kinematic-runner tests. New A1 neural-gait physical acceptance remains pending: use outputs/crossing_lr_v2, preserving the v1 failure. No timeout increase, arrival-tolerance relaxation, collision bypass, obstacle truth label or motion-schedule input was introduced.
