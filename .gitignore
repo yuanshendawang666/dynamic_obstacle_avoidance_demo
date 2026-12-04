@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+runtime/
+assets/
+outputs/
+*.whl
+*.part
+*.aria2
+
+diagnostics/
